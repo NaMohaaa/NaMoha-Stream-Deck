@@ -16,7 +16,7 @@
             "KEY1": {
                 "name": "Discord",
                 "type": "command",
-                "value": "\"C:\\Users\\USERNAME\\AppData\\Local\\Discord\\Update.exe\" --processStart Discord.exe",
+                "value": "\"%LOCALAPPDATA%\\Discord\\Update.exe\" --processStart Discord.exe",
                 "enabled": true,
                 "color": "#00e5a0",
                 "delay_ms": 0,

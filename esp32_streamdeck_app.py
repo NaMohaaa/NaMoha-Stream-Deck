@@ -585,7 +585,7 @@ def blank_profile():
 def factory_profile():
     base = {
         1: ("Discord", "command",
-            r'"C:\Users\USERNAME\AppData\Local\Discord\Update.exe" --processStart Discord.exe'),
+            r'"%LOCALAPPDATA%\Discord\Update.exe" --processStart Discord.exe'),
         2: ("OBS", "path", r"C:\Program Files\obs-studio\bin\64bit\obs64.exe"),
         3: ("Comet", "path", r"C:\Path\To\Comet.exe"),
         4: ("SoundCloud", "url", "https://soundcloud.com"),
