@@ -3422,11 +3422,16 @@ class StreamDeckApp:
             if not os.path.exists(v):
                 self.log(f"{label}: path not found: {v}", "error")
                 return
-            if action.get("admin"):
-                ctypes.windll.shell32.ShellExecuteW(None, "runas", v,
-                                                    None, None, 1)
-            else:
-                os.startfile(v)
+            # launch with the file's own folder as working directory -
+            # apps like OBS refuse to start without it
+            workdir = os.path.dirname(v) or None
+            verb = "runas" if action.get("admin") else "open"
+            ret = ctypes.windll.shell32.ShellExecuteW(None, verb, v, None,
+                                                      workdir, 1)
+            if ret <= 32:
+                self.log(f"{label}: Windows refused to launch it "
+                         f"(ShellExecute code {ret}).", "error")
+                return
             self.log(f"{label}: launched {os.path.basename(v)}", "ok")
         elif t == "folder":
             if os.path.isdir(v):
