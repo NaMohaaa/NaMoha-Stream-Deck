@@ -1,0 +1,99 @@
+{
+    "version": 3,
+    "active_profile": "Default",
+    "settings": {
+        "port": "COM5",
+        "baud": 115200,
+        "reconnect_delay": 2,
+        "animation": "Matrix Rain",
+        "animation_speed": 1.0,
+        "auto_save": true,
+        "always_on_top": false,
+        "log_autoscroll": true
+    },
+    "profiles": {
+        "Default": {
+            "KEY1": {
+                "name": "Discord",
+                "type": "command",
+                "value": "\"C:\\Users\\USERNAME\\AppData\\Local\\Discord\\Update.exe\" --processStart Discord.exe",
+                "enabled": true,
+                "color": "#00e5a0",
+                "delay_ms": 0,
+                "admin": false
+            },
+            "KEY2": {
+                "name": "OBS",
+                "type": "path",
+                "value": "C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe",
+                "enabled": true,
+                "color": "#58a6ff",
+                "delay_ms": 0,
+                "admin": false
+            },
+            "KEY3": {
+                "name": "Comet",
+                "type": "path",
+                "value": "\"C:\\Users\\ilytm\\AppData\\Local\\Perplexity\\Comet\\Application\\comet.exe\"",
+                "enabled": true,
+                "color": "#ff7eb6",
+                "delay_ms": 0,
+                "admin": true
+            },
+            "KEY4": {
+                "name": "SoundCloud",
+                "type": "url",
+                "value": "https://soundcloud.com",
+                "enabled": true,
+                "color": "#ff7eb6",
+                "delay_ms": 0,
+                "admin": false
+            },
+            "KEY5": {
+                "name": "MovieBoxPro",
+                "type": "path",
+                "value": "https://www.movieboxpro.app",
+                "enabled": true,
+                "color": "#ffa657",
+                "delay_ms": 0,
+                "admin": false
+            },
+            "KEY6": {
+                "name": "Steam",
+                "type": "url",
+                "value": "steam://open/main",
+                "enabled": true,
+                "color": "#f2cc60",
+                "delay_ms": 0,
+                "admin": false
+            },
+            "KEY7": {
+                "name": "Battle.net",
+                "type": "path",
+                "value": "C:\\Program Files (x86)\\Battle.net\\Battle.net Launcher.exe",
+                "enabled": true,
+                "color": "#f85149",
+                "delay_ms": 0,
+                "admin": false
+            },
+            "KEY8": {
+                "name": "PC Power",
+                "type": "system",
+                "value": "Shut Down",
+                "enabled": true,
+                "color": "#f85149",
+                "delay_ms": 0,
+                "admin": false
+            },
+            "KEY9": {
+                "name": "Empty",
+                "type": "path",
+                "value": "",
+                "enabled": true,
+                "color": "#7ee787",
+                "delay_ms": 0,
+                "admin": false
+            }
+        }
+    }
+}
