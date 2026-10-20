@@ -6,3 +6,6 @@ installer/
 *.bak
 *.tmp
 *.pyc
+
+# raw flash dumps made before flashing a board (kept locally)
+firmware/backups/*.bin

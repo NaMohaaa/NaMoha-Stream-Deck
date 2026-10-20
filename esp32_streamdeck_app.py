@@ -67,7 +67,7 @@ except ImportError:
     WEBSOCKET_OK = False
 
 APP_NAME = "NaMoha Stream Deck"
-APP_VERSION = "4.0"
+APP_VERSION = "4.1"
 KEY_COUNT = 9
 GRID_COLS = 3
 CREATE_NO_WINDOW = 0x08000000
@@ -435,6 +435,67 @@ def get_foreground_process():
     return ""
 
 
+def _powershell_json(script, timeout=25):
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=timeout,
+            creationflags=CREATE_NO_WINDOW).stdout.strip()
+        return json.loads(out) if out else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def detect_wake_adapter():
+    """This PC's network adapter for Wake-on-LAN - the connected wired one
+    if there is one. Returns {name, desc, mac 'AA:BB:..', wired} or None."""
+    data = _powershell_json(
+        "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | "
+        "Select-Object Name, InterfaceDescription, MacAddress, "
+        "PhysicalMediaType | ConvertTo-Json -Compress")
+    if not data:
+        return None
+    if isinstance(data, dict):
+        data = [data]
+    wired = [a for a in data if "802.3" in str(a.get("PhysicalMediaType"))]
+    pick = (wired or data)[0]
+    mac = str(pick.get("MacAddress") or "").replace("-", ":").upper()
+    if len(mac) != 17:
+        return None
+    return {"name": pick.get("Name") or "",
+            "desc": pick.get("InterfaceDescription") or "",
+            "mac": mac, "wired": bool(wired)}
+
+
+def wake_readiness(adapter):
+    """Windows-side Wake-on-LAN checks for the adapter -> list of warnings.
+    (BIOS settings can't be checked from Windows.)"""
+    name = adapter["name"].replace("'", "''")
+    info = _powershell_json(
+        f"$p = Get-NetAdapterAdvancedProperty -Name '{name}' "
+        "-RegistryKeyword '*WakeOnMagicPacket' -ErrorAction SilentlyContinue; "
+        "$f = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\"
+        "Session Manager\\Power' -ErrorAction SilentlyContinue).HiberbootEnabled; "
+        "[pscustomobject]@{ magic = ($p.RegistryValue -join ''); fast = $f; "
+        "armed = ((powercfg /devicequery wake_armed) -join '|') } | "
+        "ConvertTo-Json -Compress") or {}
+    warnings = []
+    if not adapter["wired"]:
+        warnings.append("no Ethernet cable connected - most PCs can only be "
+                        "turned on over a wired connection")
+    if str(info.get("magic", "")) == "0":
+        warnings.append("'Wake on Magic Packet' is disabled for this network "
+                        "adapter (Device Manager > adapter > Advanced)")
+    armed = info.get("armed")
+    if armed is not None and adapter["desc"] and adapter["desc"] not in str(armed):
+        warnings.append("this network adapter is not allowed to wake the PC "
+                        "(Device Manager > adapter > Power Management)")
+    if info.get("fast") == 1:
+        warnings.append("Windows Fast Startup is on - if power-on fails, turn "
+                        "it off (Power Options > Choose what the power buttons do)")
+    return warnings
+
+
 # ---------------------------------------------------------------------------
 # Autostart with Windows (registry)
 # ---------------------------------------------------------------------------
@@ -499,6 +560,7 @@ DEFAULT_SETTINGS = {
     "obs_desktop": "Desktop Audio",
     "auto_profiles_enabled": False,
     "auto_profile_rules": [],   # [{"process": "obs64.exe", "profile": "OBS"}]
+    "wake_this_pc": True,       # KEY8 power-on wakes the PC the deck is on
 }
 
 
@@ -1675,6 +1737,8 @@ class StreamDeckApp:
         self._drag = None                 # drag & drop state
         self.device_version = "unknown"
         self.device_ip = ""
+        self.device_wake_mac = ""         # PC the deck wakes with KEY8
+        self.local_wake = None            # this PC's network adapter
         self.log_history = []             # [(text, level)] kept across rebuilds
         self.tray_icon = None
 
@@ -1693,6 +1757,7 @@ class StreamDeckApp:
                                               daemon=True)
         self.serial_thread.start()
         threading.Thread(target=self.foreground_watcher, daemon=True).start()
+        threading.Thread(target=self.detect_local_wake, daemon=True).start()
         self.start_tray()
 
         self.root.after(80, self.process_queue)
@@ -2690,6 +2755,15 @@ class StreamDeckApp:
                                   bg=COLOR_CARD, fg=COLOR_TEXT,
                                   font=(FONT_FAMILY, 9))
         self.fw_ip_lbl.pack(anchor="w", pady=1)
+        self.wake_lbl = tk.Label(body, text=self._wake_text(), bg=COLOR_CARD,
+                                 fg=COLOR_TEXT, font=(FONT_FAMILY, 9),
+                                 justify="left", anchor="w")
+        self.wake_lbl.pack(anchor="w", pady=1)
+        self.wake_var = tk.BooleanVar(
+            value=bool(self.settings.get("wake_this_pc", True)))
+        dark_check(body, "KEY8 turns on the PC the deck is plugged into",
+                   self.wake_var, command=self.on_wake_toggle
+                   ).pack(anchor="w", pady=(4, 0))
 
         grid = tk.Frame(body, bg=COLOR_CARD)
         grid.pack(fill="x", pady=(8, 0))
@@ -2917,7 +2991,44 @@ class StreamDeckApp:
     def check_firmware(self):
         self.serial_send("VERSION?")
         self.serial_send("IP?")
+        self.serial_send("MAC?")
         self.log("Asked the device for its firmware version…", "info")
+
+    # -- KEY8 power-on target: the PC the deck is plugged into ---------------
+    def detect_local_wake(self):
+        adapter = detect_wake_adapter()
+        if not adapter:
+            self.log("Could not find this PC's network adapter - the KEY8 "
+                     "power-on target was not changed.", "warn")
+            return
+        self.local_wake = adapter
+        self.log(f"This PC's network adapter: {adapter['desc'] or adapter['name']}"
+                 f" ({adapter['mac']})", "info")
+        for warning in wake_readiness(adapter):
+            self.log(f"Power-on check: {warning}", "warn")
+        self.ui_queue.put(("device_info", None, None))
+        self.push_wake_target()
+
+    def push_wake_target(self):
+        """Tell the deck to wake this PC. Returns True if a command was sent."""
+        if self.local_wake and self.settings.get("wake_this_pc", True):
+            self.serial_send("SETMAC:" + self.local_wake["mac"])
+            return True
+        return False
+
+    def on_wake_toggle(self):
+        self.set_setting("wake_this_pc", bool(self.wake_var.get()))
+        self.push_wake_target()
+
+    def _wake_text(self):
+        here = self.local_wake["mac"] if self.local_wake else "detecting…"
+        if not self.device_wake_mac:
+            deck = "unknown (needs deck firmware v2.2+)"
+        elif self.local_wake and self.device_wake_mac == self.local_wake["mac"]:
+            deck = f"{self.device_wake_mac}  ✓ this PC"
+        else:
+            deck = f"{self.device_wake_mac}  (another PC)"
+        return f"This PC: {here}\nKEY8 power-on wakes: {deck}"
 
     def restart_device(self):
         self.serial_send("REBOOT")
@@ -3137,6 +3248,7 @@ class StreamDeckApp:
                             text=f"Firmware: {self.device_version}")
                         self.fw_ip_lbl.configure(
                             text=f"Device IP: {self.device_ip or 'unknown'}")
+                        self.wake_lbl.configure(text=self._wake_text())
                 except tk.TclError:
                     pass
         except queue.Empty:
@@ -3249,6 +3361,16 @@ class StreamDeckApp:
         elif up.startswith("IP:"):
             self.device_ip = line.split(":", 1)[1].strip()
             self.ui_queue.put(("device_info", None, None))
+        elif up.startswith("MAC:"):
+            mac = up.split(":", 1)[1].strip()
+            if mac == "ERR":
+                self.log("The deck rejected the power-on target.", "error")
+                return
+            self.device_wake_mac = mac
+            mine = bool(self.local_wake) and mac == self.local_wake["mac"]
+            self.log(f"KEY8 power-on target: {mac}"
+                     + (" (this PC)" if mine else ""), "ok" if mine else "info")
+            self.ui_queue.put(("device_info", None, None))
         else:
             self.log(f"Device: {line}", "info")
 
@@ -3294,6 +3416,8 @@ class StreamDeckApp:
                             pass
                         self.serial_send("VERSION?")
                         self.serial_send("IP?")
+                        if not self.push_wake_target():
+                            self.serial_send("MAC?")
                         while self.running and not self._reconnect_request:
                             try:
                                 while True:

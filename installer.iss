@@ -2,7 +2,7 @@
 ; Build:  ISCC.exe installer.iss   (output: installer\NaMoha_StreamDeck_Setup_4.0.exe)
 
 #define MyAppName "NaMoha Stream Deck"
-#define MyAppVersion "4.0"
+#define MyAppVersion "4.1"
 #define MyAppExeName "NaMoha Stream deck.exe"
 
 [Setup]

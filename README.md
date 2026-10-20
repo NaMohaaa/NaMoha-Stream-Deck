@@ -1,4 +1,4 @@
-# NaMoha Stream Deck (v4.0)
+# NaMoha Stream Deck (v4.1)
 
 Desktop companion app for a 9-key ESP32-S3 macro pad. The device sends `KEY1` … `KEY9`
 (and `KEYn:LONG`) over USB serial at 115200 baud; the app maps each key to actions.
@@ -32,9 +32,21 @@ Main file: `esp32_streamdeck_app.py` · exe: `dist\NaMoha Stream deck.exe`
 
 ## Power key
 
-KEY8 shuts the PC down (app action) and boots it when off — the firmware sends a
-Wake-on-LAN magic packet to the PC's Ethernet card (Intel I226-V,
-`BC-FC-E7-75-5C-D4`) on every press. Requirements verified 2026-07-10.
+KEY8 shuts the PC down (app action) and boots it when off. On every press the
+firmware sends a Wake-on-LAN magic packet over WiFi.
+
+**It wakes the PC the deck is plugged into** (app v4.1 + firmware v2.2):
+
+- When the app connects to the deck, it detects that PC's wired network card and
+  sends `SETMAC:<mac>`.
+- The deck stores that MAC in flash, so the PC that last connected is the one it wakes.
+- Settings → Device & Firmware shows both MACs and has an on/off checkbox.
+- The Activity Log warns if that PC's Windows Wake-on-LAN settings are off. BIOS
+  settings can't be checked from Windows.
+- Until an app has set a target, the deck wakes the main PC (`BC-FC-E7-75-5C-D4`).
+
+Each PC needs: an Ethernet cable, Wake-on-LAN enabled in the BIOS and on the network
+adapter, and USB power that stays on while the PC is off (so the deck stays alive).
 
 ## Run from source
 

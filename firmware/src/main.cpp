@@ -1,9 +1,14 @@
 /*
- * NaMoha Stream Deck - firmware v2.1 for ESP32-S3 DevKitC-1 (N16R8)
+ * NaMoha Stream Deck - firmware v2.2 for ESP32-S3 DevKitC-1 (N16R8)
  * =================================================================
  * PlatformIO copy - identical to the Arduino IDE sketch at
  * Documents\Arduino\NaMoha_StreamDeck\NaMoha_StreamDeck.ino
  *
+ * v2.2 (works with companion app v4.1):
+ *   - KEY8 wakes the PC the deck is plugged into: the app sends
+ *     "SETMAC:AA:BB:CC:DD:EE:FF" (that PC's Ethernet MAC) on connect and
+ *     the deck remembers it in flash. "MAC?" reports the current target.
+ *     Until an app sets one, the deck wakes DEFAULT_PC_MAC.
  * v2.1 (works with companion app v4.0):
  *   - LONG PRESS: hold a key ~0.6 s -> sends "KEYn:LONG"
  *     (short press now fires on release; double-press is detected app-side)
@@ -24,15 +29,16 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <ArduinoOTA.h>
+#include <Preferences.h>
 
-#define FW_VERSION "2.1.0"
+#define FW_VERSION "2.2.0"
 
 // ------------------------- CONFIG -----------------------------------
 const char* WIFI_SSID = "Moha3_5G";            // dual-band; ESP32 uses 2.4 GHz
 const char* WIFI_PASS = "M251807f.";           // your WiFi password
 
-// MAC of the PC's ETHERNET adapter (Intel I226-V): BC-FC-E7-75-5C-D4
-const uint8_t PC_MAC[6] = {0xBC, 0xFC, 0xE7, 0x75, 0x5C, 0xD4};
+// Wake-on-LAN target until an app sets one: main PC's Ethernet (Intel I226-V)
+const uint8_t DEFAULT_PC_MAC[6] = {0xBC, 0xFC, 0xE7, 0x75, 0x5C, 0xD4};
 
 // KEY1..KEY9 -> GPIO (same wiring as the original firmware)
 const int KEY_PINS[9] = {4, 5, 6, 7, 8, 15, 16, 17, 18};
@@ -121,6 +127,49 @@ void maintainWifi() {
   }
 }
 
+// ---- Wake-on-LAN target (remembered in flash across reboots) ----
+Preferences prefs;
+uint8_t     pcMac[6];
+
+String macToString(const uint8_t* m) {
+  char b[18];
+  snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X",
+           m[0], m[1], m[2], m[3], m[4], m[5]);
+  return String(b);
+}
+
+// "AA:BB:CC:DD:EE:FF" or "AA-BB-CC-DD-EE-FF"
+bool parseMac(const String& s, uint8_t* out) {
+  if (s.length() != 17) return false;
+  for (int i = 0; i < 6; i++) {
+    char hi = s[i * 3], lo = s[i * 3 + 1];
+    if (!isxdigit(hi) || !isxdigit(lo)) return false;
+    if (i < 5 && s[i * 3 + 2] != ':' && s[i * 3 + 2] != '-') return false;
+    char hex[3] = {hi, lo, 0};
+    out[i] = (uint8_t)strtol(hex, nullptr, 16);
+  }
+  return true;
+}
+
+void loadWakeTarget() {
+  memcpy(pcMac, DEFAULT_PC_MAC, 6);
+  prefs.begin("namoha", true);
+  if (prefs.getBytesLength("pcmac") == 6) {
+    prefs.getBytes("pcmac", pcMac, 6);
+  }
+  prefs.end();
+}
+
+void setWakeTarget(const uint8_t* mac) {
+  if (memcmp(mac, pcMac, 6) != 0) {      // only write flash on a change
+    memcpy(pcMac, mac, 6);
+    prefs.begin("namoha", false);
+    prefs.putBytes("pcmac", pcMac, 6);
+    prefs.end();
+  }
+  sendLine("MAC:" + macToString(pcMac));
+}
+
 // Magic packet = 6 x 0xFF + target MAC repeated 16 times, UDP broadcast.
 void sendWakeOnLan() {
   if (WiFi.status() != WL_CONNECTED) {
@@ -131,7 +180,7 @@ void sendWakeOnLan() {
   uint8_t packet[102];
   memset(packet, 0xFF, 6);
   for (int i = 1; i <= 16; i++) {
-    memcpy(packet + i * 6, PC_MAC, 6);
+    memcpy(packet + i * 6, pcMac, 6);
   }
   for (int i = 0; i < 3; i++) {
     udp.beginPacket(IPAddress(255, 255, 255, 255), WOL_PORT);
@@ -152,6 +201,15 @@ void handleCommand(String cmd) {
     sendIp();
   } else if (cmd == "PING") {
     sendLine("PONG");
+  } else if (cmd == "MAC?") {
+    sendLine("MAC:" + macToString(pcMac));
+  } else if (cmd.startsWith("SETMAC:")) {
+    uint8_t mac[6];
+    if (parseMac(cmd.substring(7), mac)) {
+      setWakeTarget(mac);
+    } else {
+      sendLine("MAC:ERR");
+    }
   } else if (cmd == "REBOOT") {
     sendLine("REBOOTING");
     delay(150);
@@ -191,6 +249,7 @@ void setup() {
     lastEventTime[i] = 0;
   }
 
+  loadWakeTarget();
   setLed(12, 0, 0);
   connectWifi();
 }
